@@ -57,6 +57,16 @@ from src.services.market_light_alerts import (
     normalize_market_alert_parameters,
 )
 from src.services.market_light_service import normalize_market_alert_region
+from src.services.buy_point_alerts import (
+    BUY_POINT_ALERT_TYPES,
+    BUY_POINT_DATA_SOURCE,
+    BuyPointAlert,
+    buy_point_rule_from_parameters,
+    buy_point_threshold,
+    default_buy_point_rule_name,
+    evaluate_buy_point_alert,
+    normalize_buy_point_parameters,
+)
 from src.services.decision_signal_summary import summarize_decision_signal
 from src.analysis_context_pack_overview import (
     ANALYSIS_CONTEXT_PACK_OVERVIEW_KEY,
@@ -74,7 +84,7 @@ from src.utils.sanitize import sanitize_diagnostic_text
 
 
 LEGACY_RUNTIME_ALERT_TYPES = frozenset({"price_cross", "price_change_percent", "volume_spike"})
-SYMBOL_ALERT_TYPES = LEGACY_RUNTIME_ALERT_TYPES | TECHNICAL_ALERT_TYPES
+SYMBOL_ALERT_TYPES = LEGACY_RUNTIME_ALERT_TYPES | TECHNICAL_ALERT_TYPES | BUY_POINT_ALERT_TYPES
 SUPPORTED_ALERT_TYPES = SYMBOL_ALERT_TYPES | PORTFOLIO_ALERT_TYPES | MARKET_ALERT_TYPES
 SUPPORTED_TARGET_SCOPES = frozenset({"single_symbol", "watchlist", "portfolio_holdings", "portfolio_account", "market"})
 SUPPORTED_SEVERITIES = frozenset({"info", "warning", "critical"})
@@ -223,6 +233,8 @@ class AlertService:
             return await asyncio.to_thread(evaluate_portfolio_risk_alert, rule)
         if isinstance(rule, MarketLightAlert):
             return await asyncio.to_thread(evaluate_market_light_alert, rule, cache=daily_cache)
+        if isinstance(rule, BuyPointAlert):
+            return await asyncio.to_thread(evaluate_buy_point_alert, rule, cache=daily_cache)
         if isinstance(rule, StaticAlertEvaluation):
             return evaluate_static_alert(rule)
         return self._evaluation_error(rule, f"unsupported runtime alert type: {rule.alert_type}")
@@ -707,6 +719,8 @@ class AlertService:
             if rule.alert_type == "market_light_score_drop":
                 return float(rule.parameters.get("min_drop", 0) or 0)
             return None
+        if isinstance(rule, BuyPointAlert):
+            return buy_point_threshold(rule)
         return None
 
     @staticmethod
@@ -721,6 +735,8 @@ class AlertService:
             return "portfolio_risk"
         if isinstance(rule, MarketLightAlert):
             return MARKET_LIGHT_DATA_SOURCE
+        if isinstance(rule, BuyPointAlert):
+            return BUY_POINT_DATA_SOURCE
         return None
 
     @classmethod
@@ -995,6 +1011,12 @@ class AlertService:
             except ValueError as exc:
                 raise AlertServiceError(str(exc)) from exc
 
+        if alert_type in BUY_POINT_ALERT_TYPES:
+            try:
+                return normalize_buy_point_parameters(parameters)
+            except ValueError as exc:
+                raise AlertServiceError(str(exc)) from exc
+
         raise UnsupportedAlertTypeError(f"unsupported alert_type for Alert API: {alert_type}")
 
     @staticmethod
@@ -1164,6 +1186,13 @@ class AlertService:
                 indicator_params=parameters,
                 metadata=metadata,
             )
+        if data["alert_type"] in BUY_POINT_ALERT_TYPES:
+            return buy_point_rule_from_parameters(
+                data["target"],
+                parameters,
+                metadata=metadata,
+                description=data.get("name") or data["alert_type"],
+            )
         raise UnsupportedAlertTypeError(f"unsupported alert_type for Alert API: {data['alert_type']}")
 
     @staticmethod
@@ -1330,6 +1359,8 @@ class AlertService:
             return f"{target} market light status {statuses}"
         if alert_type == "market_light_score_drop":
             return f"{target} market light score drop {parameters['min_drop']}"
+        if alert_type in BUY_POINT_ALERT_TYPES:
+            return default_buy_point_rule_name(target, parameters)
         return f"{target} {alert_type}"
 
     @staticmethod

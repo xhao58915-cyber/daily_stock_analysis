@@ -44,6 +44,11 @@ function toSnakeRulePayload(payload: AlertRuleCreateRequest): Record<string, unk
       mode: payload.parameters.mode,
       statuses: payload.parameters.statuses,
       min_drop: payload.parameters.minDrop,
+      min_score: payload.parameters.minScore,
+      signals: payload.parameters.signals,
+      max_bias_ma5: payload.parameters.maxBiasMa5,
+      require_bull_alignment: payload.parameters.requireBullAlignment,
+      session_only: payload.parameters.sessionOnly,
     });
   }
   return request;

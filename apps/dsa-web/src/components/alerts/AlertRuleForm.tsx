@@ -6,6 +6,7 @@ import type {
   AlertSeverity,
   AlertTargetScope,
   AlertType,
+  BuyPointSignal,
   MarketLightStatus,
   MarketRegion,
   PortfolioStopLossMode,
@@ -14,6 +15,7 @@ import type { PortfolioAccountItem } from '../../types/portfolio';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { formatUiText, type UiLanguage } from '../../i18n/uiText';
 import {
+  ALERT_BUY_POINT_SIGNAL_OPTIONS,
   ALERT_CHANGE_DIRECTION_OPTIONS,
   ALERT_CROSS_DIRECTION_OPTIONS,
   ALERT_FORM_TEXT,
@@ -40,6 +42,7 @@ const SYMBOL_ALERT_TYPE_OPTIONS = [
   { value: 'macd_cross', label: 'MACD 金叉/死叉' },
   { value: 'kdj_cross', label: 'KDJ 金叉/死叉' },
   { value: 'cci_threshold', label: 'CCI 阈值' },
+  { value: 'buy_point', label: '盘中买点信号' },
 ];
 
 const PORTFOLIO_ALERT_TYPE_OPTIONS = [
@@ -99,6 +102,12 @@ const MARKET_LIGHT_STATUS_OPTIONS: Array<{ value: MarketLightStatus; label: stri
   { value: 'yellow', label: '黄灯' },
 ];
 
+const BUY_POINT_SIGNAL_OPTIONS: Array<{ value: BuyPointSignal; label: string }> = [
+  { value: 'strong_buy', label: '强烈买入' },
+  { value: 'buy', label: '买入' },
+];
+const DEFAULT_BUY_POINT_SIGNALS: BuyPointSignal[] = ['strong_buy', 'buy'];
+
 const MAX_REQUESTED_DAYS = 365;
 
 interface AlertRuleFormProps {
@@ -155,6 +164,11 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   const [dPeriod, setDPeriod] = useState('3');
   const [marketLightStatuses, setMarketLightStatuses] = useState<MarketLightStatus[]>(['red', 'yellow']);
   const [minDrop, setMinDrop] = useState('10');
+  const [buyPointMinScore, setBuyPointMinScore] = useState('60');
+  const [buyPointSignals, setBuyPointSignals] = useState<BuyPointSignal[]>(DEFAULT_BUY_POINT_SIGNALS);
+  const [buyPointMaxBias, setBuyPointMaxBias] = useState('5');
+  const [buyPointRequireBull, setBuyPointRequireBull] = useState(true);
+  const [buyPointSessionOnly, setBuyPointSessionOnly] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const submittingRef = useRef(false);
@@ -230,6 +244,12 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
       setMarketLightStatuses(['red', 'yellow']);
     } else if (nextType === 'market_light_score_drop') {
       setMinDrop('10');
+    } else if (nextType === 'buy_point') {
+      setBuyPointMinScore('60');
+      setBuyPointSignals(DEFAULT_BUY_POINT_SIGNALS);
+      setBuyPointMaxBias('5');
+      setBuyPointRequireBull(true);
+      setBuyPointSessionOnly(true);
     }
   };
 
@@ -238,6 +258,14 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
       current.includes(status)
         ? current.filter((item) => item !== status)
         : [...current, status]
+    ));
+  };
+
+  const toggleBuyPointSignal = (signal: BuyPointSignal) => {
+    setBuyPointSignals((current) => (
+      current.includes(signal)
+        ? current.filter((item) => item !== signal)
+        : [...current, signal]
     ));
   };
 
@@ -363,6 +391,27 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
       if (parsedMinDrop == null) return null;
       return { minDrop: parsedMinDrop };
     }
+    if (alertType === 'buy_point') {
+      const parsedScore = parseIntegerInRange(buyPointMinScore, text.buyPointMinScore, 0, 100);
+      if (parsedScore == null) return null;
+      const parsedBias = parseFiniteNumber(buyPointMaxBias, text.buyPointMaxBias);
+      if (parsedBias == null) return null;
+      if (parsedBias < 0 || parsedBias > 50) {
+        setFormError(formatUiText(text.biasRange, { label: text.buyPointMaxBias }));
+        return null;
+      }
+      if (buyPointSignals.length === 0) {
+        setFormError(text.noBuyPointSignal);
+        return null;
+      }
+      return {
+        minScore: parsedScore,
+        signals: buyPointSignals,
+        maxBiasMa5: parsedBias,
+        requireBullAlignment: buyPointRequireBull,
+        sessionOnly: buyPointSessionOnly,
+      };
+    }
     return {};
   };
 
@@ -435,6 +484,11 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
     setDPeriod('3');
     setMarketLightStatuses(['red', 'yellow']);
     setMinDrop('10');
+    setBuyPointMinScore('60');
+    setBuyPointSignals(DEFAULT_BUY_POINT_SIGNALS);
+    setBuyPointMaxBias('5');
+    setBuyPointRequireBull(true);
+    setBuyPointSessionOnly(true);
     resetParameters(alertType);
     setEnabled(true);
   };
@@ -785,6 +839,62 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
             onChange={(event) => setMinDrop(event.target.value)}
             disabled={isSubmitting}
           />
+        ) : null}
+
+        {alertType === 'buy_point' ? (
+          <div className="space-y-4">
+            <div className="grid gap-4 md:grid-cols-2">
+              <Input
+                label={text.buyPointMinScore}
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                value={buyPointMinScore}
+                onChange={(event) => setBuyPointMinScore(event.target.value)}
+                disabled={isSubmitting}
+              />
+              <Input
+                label={text.buyPointMaxBias}
+                type="number"
+                min="0"
+                max="50"
+                step="0.1"
+                value={buyPointMaxBias}
+                onChange={(event) => setBuyPointMaxBias(event.target.value)}
+                disabled={isSubmitting}
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="text-sm font-medium text-foreground">{text.buyPointSignals}</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(language === 'zh' ? BUY_POINT_SIGNAL_OPTIONS : ALERT_BUY_POINT_SIGNAL_OPTIONS[language]).map((option) => (
+                  <Checkbox
+                    key={option.value}
+                    label={option.label}
+                    checked={buyPointSignals.includes(option.value)}
+                    disabled={isSubmitting}
+                    onChange={() => toggleBuyPointSignal(option.value)}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Checkbox
+                label={text.buyPointRequireBull}
+                checked={buyPointRequireBull}
+                disabled={isSubmitting}
+                onChange={(event) => setBuyPointRequireBull(event.target.checked)}
+              />
+              <Checkbox
+                label={text.buyPointSessionOnly}
+                checked={buyPointSessionOnly}
+                disabled={isSubmitting}
+                onChange={(event) => setBuyPointSessionOnly(event.target.checked)}
+              />
+            </div>
+            <p className="text-xs text-secondary-text">{text.buyPointHint}</p>
+          </div>
         ) : null}
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

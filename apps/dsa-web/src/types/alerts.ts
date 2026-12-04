@@ -10,6 +10,7 @@ export type AlertType =
   | 'macd_cross'
   | 'kdj_cross'
   | 'cci_threshold'
+  | 'buy_point'
   | 'portfolio_stop_loss'
   | 'portfolio_concentration'
   | 'portfolio_drawdown'
@@ -22,6 +23,7 @@ export type AlertDirection = 'above' | 'below' | 'up' | 'down' | 'bullish_cross'
 export type PortfolioStopLossMode = 'near' | 'breach';
 export type MarketRegion = 'cn' | 'hk' | 'us';
 export type MarketLightStatus = 'yellow' | 'red';
+export type BuyPointSignal = 'strong_buy' | 'buy';
 export type AlertDryRunStatus = 'triggered' | 'not_triggered' | 'evaluation_error';
 export type AlertTriggerStatus = 'triggered' | 'skipped' | 'degraded' | 'failed';
 
@@ -41,6 +43,11 @@ export interface AlertRuleParameters {
   mode?: PortfolioStopLossMode;
   statuses?: MarketLightStatus[];
   minDrop?: number;
+  minScore?: number;
+  signals?: BuyPointSignal[];
+  maxBiasMa5?: number;
+  requireBullAlignment?: boolean;
+  sessionOnly?: boolean;
 }
 
 export interface AlertRuleItem {

@@ -442,6 +442,45 @@ worker 会把 `triggered`、`skipped`、`degraded`、`failed` 写入 `alert_trig
 
 回滚 P8 只需 revert 文档、配置说明和 Web 文案改动；没有数据库迁移或用户数据清理。回滚早期 Phase 时，已创建的持久化规则不会自动删除，按下方 Phase 回滚说明处理。
 
+## 盘中买点规则 `buy_point`
+
+`buy_point` 在现有 Alert API、Web 告警中心和 `src/services/alert_worker.py` 评估链路中新增一类股票级规则：盘中用实时行情叠加已收盘日线，跑 `src/stock_analyzer.py` 的规则评分（均线排列、MA5 乖离、量能、MACD、RSI），评分与信号满足阈值时推送一条「买点信号」。评估逻辑集中在 `src/services/buy_point_alerts.py`；触发、降级、冷却、通知结果继续复用 P2-P4 的 `alert_triggers` / `alert_notifications` / `alert_cooldowns`，不新增表、环境变量或 migration。没有 `buy_point` 规则时 worker 行为与之前完全一致。
+
+### scope、参数与触发语义
+
+| `target_scope` | `target` | 说明 |
+| --- | --- | --- |
+| `single_symbol` | 股票代码 | 单只股票 |
+| `watchlist` | `default` | 每轮按 `STOCK_LIST` 展开 |
+| `portfolio_holdings` | `all` / 账户 ID | 按持仓展开 |
+
+`parameters` 全部可选：
+
+| 参数 | 默认 | 语义 |
+| --- | --- | --- |
+| `min_score` | `60` | 规则引擎 `signal_score` 下限，整数 `0..100` |
+| `signals` | `["strong_buy","buy"]` | 接受的系统信号，只允许 `strong_buy` / `buy` |
+| `max_bias_ma5` | `5` | `(close - MA5) / MA5 * 100` 上限，`0..50`；超过即视为追高 |
+| `require_bull_alignment` | `true` | 要求 `MA5 > MA10 > MA20`（多头 / 强势多头） |
+| `session_only` | `true` | 只在 `intraday` / `lunch_break` / `closing_auction` 评估；其它阶段写 `skipped` 且不拉行情。设为 `false` 可在盘后或 dry-run 时用收盘价评估 |
+
+四个条件全部满足才 `triggered`；`observed_value` 为规则评分，`threshold` 为 `min_score`，`data_source="buy_point"`，`data_timestamp` 取市场本地交易日 `00:00:00`，因此同一交易日同一标的复用 P4 的触发去重。通知是否重复由 `cooldown_policy.cooldown_seconds` 控制（DB 规则默认 24 小时），盘中盯盘建议创建规则时设为 4 小时左右。
+
+### 数据与评估细节
+
+- 已收盘日线优先读分析库 `stock_daily`（约 120 个自然日），不足 60 根时回退 `DataFetcherManager().get_daily_data()`；回退结果按 `(code, 收盘日)` 在进程内记忆，不写回数据库。
+- 实时行情走 `DataFetcherManager().get_realtime_quote()`，即 `REALTIME_SOURCE_PRIORITY` 链；无行情或 `is_stale=true` 写 `skipped`，日线少于 20 根写 `degraded`，数据层异常写 `failed`，都不发通知。
+- 当日为交易日时，用实时价构造当日 bar 追加到已收盘日线之后；若行情带量比，当日成交量按 `量比 × 前 5 日均量` 投影，避免盘中半天成交量被误判为缩量。`diagnostics.volume_projection="volume_ratio"` 标记该投影。
+- 通知正文由 `format_buy_point_message()` 生成，包含现价、量比、换手、系统评分、信号、均线、乖离率、量能、买入理由与风险因素、参考买点（MA5/MA10）和参考止损（MA20/ATR）、阶段标签，并注明这是规则引擎信号、未经 LLM 分析与护栏校验。`REPORT_LANGUAGE=en` 时输出英文。
+- diagnostics 额外保存 `conditions`（每个条件是否满足）、`buy_signal`、`signal_score`、`ma5/ma10/ma20`、`bias_ma5`、`quote_source`、`daily_source`、`is_partial_bar` 等公开字段，不含任何 token、URL 或 Prompt。
+
+### 边界
+
+- `AGENT_EVENT_ALERT_RULES_JSON` 不支持 `buy_point`，仍只接受三类 legacy 规则；`buy_point` 只能通过 Alert API / Web 创建。
+- 规则评分与每日分析报告里的「买入」不是同一口径：报告结论经过 LLM 和护栏，`buy_point` 只是 `StockTrendAnalyzer` 的规则分，更激进，消息里会明示。
+- 盘中评估使用未收盘 bar，均线与量能口径和收盘后不同；`is_partial_bar=true` 会写入 diagnostics。
+- 回滚只需 revert 对应改动；已创建的 `buy_point` 规则会保留，旧代码在 worker 加载阶段遇到 unsupported `alert_type` 会 skip，不影响其它规则。
+
 ## Phase 边界
 
 - P0：本文档、契约、存储评估和兼容测试。

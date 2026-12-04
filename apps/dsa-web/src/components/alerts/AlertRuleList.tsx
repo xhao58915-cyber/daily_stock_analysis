@@ -5,6 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Pagination, Select } fr
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { formatUiText, type UiLanguage } from '../../i18n/uiText';
 import {
+  ALERT_BUY_POINT_SIGNAL_LABELS,
   ALERT_DIRECTION_LABELS,
   ALERT_ENABLED_FILTER_OPTIONS,
   ALERT_LIST_TEXT,
@@ -37,6 +38,22 @@ function formatParameters(rule: AlertRuleItem, language: UiLanguage): string {
   }
   if (rule.alertType === 'market_light_score_drop') {
     return formatUiText(ALERT_LIST_TEXT[language].scoreDropAtLeast, { value: rule.parameters.minDrop ?? '--' });
+  }
+  if (rule.alertType === 'buy_point') {
+    const listText = ALERT_LIST_TEXT[language];
+    const signals = (rule.parameters.signals ?? [])
+      .map((signal) => ALERT_BUY_POINT_SIGNAL_LABELS[language][signal] ?? signal)
+      .join(' / ') || '--';
+    const flags = [
+      rule.parameters.requireBullAlignment === false ? null : listText.buyPointBullOnly,
+      rule.parameters.sessionOnly === false ? listText.buyPointAnyPhase : listText.buyPointSessionOnly,
+    ].filter(Boolean);
+    const summary = formatUiText(listText.buyPointSummary, {
+      score: rule.parameters.minScore ?? '--',
+      bias: rule.parameters.maxBiasMa5 ?? '--',
+      signals,
+    });
+    return flags.length > 0 ? `${summary} · ${flags.join(' · ')}` : summary;
   }
   if (rule.alertType === 'price_cross') {
     return `${rule.parameters.direction === 'below' ? directionLabels.belowPrice : directionLabels.abovePrice} ${rule.parameters.price ?? '--'}`;
